@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Call Pro - Áudio Corrigido</title>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        body { font-family: sans-serif; background: #0f0f0f; color: white; text-align: center; margin: 0; }
+        #login-screen { position: fixed; inset: 0; background: #0f0f0f; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 100; gap: 15px; }
+        .avatar-preview { width: 100px; height: 100px; border-radius: 50%; object-fit: cover; border: 3px solid #00d4ff; }
+        
+        .video-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; padding: 10px; padding-bottom: 150px; }
+        .video-item { position: relative; background: #000; border-radius: 15px; overflow: hidden; aspect-ratio: 3/4; border: 2px solid #333; }
+        video { width: 100%; height: 100%; object-fit: cover; }
+        
+        /* Indicador de Áudio */
+        .audio-bar { position: absolute; bottom: 5px; left: 10%; width: 80%; height: 4px; background: #222; border-radius: 2px; z-index: 11; }
+        .audio-level { width: 0%; height: 100%; background: #2ed573; box-shadow: 0 0 10px #2ed573; transition: width 0.1s; }
+        
+        .video-label { position: absolute; bottom: 12px; left: 10px; background: rgba(0,0,0,0.7); padding: 2px 8px; border-radius: 4px; z-index: 10; font-size: 11px; }
+        .user-avatar { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 5; }
+
+        .controls { padding: 20px; background: #1a1a1a; position: fixed; bottom: 0; width: 100%; box-sizing: border-box; border-top: 1px solid #333; }
+        input { padding: 12px; border-radius: 10px; border: none; width: 80%; max-width: 250px; background: #333; color: white; margin-bottom: 10px; }
+        .btn-group { display: flex; justify-content: center; gap: 8px; }
+        button { padding: 15px; border-radius: 12px; border: none; cursor: pointer; font-weight: bold; color: white; }
+        .btn-action { background: #444; flex: 1; max-width: 70px; font-size: 20px; }
+        .active-off { background: #ff4757 !important; }
+    </style>
+</head>
+<body>
+
+    <div id="login-screen">
+        <h1>Minha Call</h1>
+        <img id="preview" class="avatar-preview" src="https://cdn-icons-png.flaticon.com/512/149/149071.png">
+        <input type="file" id="avatar-input" accept="image/*" style="display: none;" onchange="previewImage(this)">
+        <button onclick="document.getElementById('avatar-input').click()" style="background: #222; font-size: 12px;">Trocar Foto</button>
+        <input type="text" id="username" placeholder="Seu Nome">
+        <button onclick="startApp()" style="background: #00d4ff; color: black; width: 200px;">Entrar</button>
+    </div>
+
+    <div id="call-screen" style="display:none;">
+        <div class="video-grid" id="video-wrapper">
+            <div class="video-item" id="local-container">
+                <img id="local-avatar-img" class="user-avatar" src="https://cdn-icons-png.flaticon.com/512/149/149071.png">
+                <video id="local-video" autoplay muted playsinline></video>
+                <div class="audio-bar"><div id="local-audio-level" class="audio-level"></div></div>
+                <div class="video-label">Você</div>
+            </div>
+        </div>
+
+        <div class="controls">
+            <input type="text" id="peer-id-to-call" placeholder="Nome do amigo">
+            <div class="btn-group">
+                <button class="btn-action" style="background: #2ed573;" onclick="makeCall()">📞</button>
+                <button id="mute-btn" class="btn-action" onclick="toggleMute()">🎙️</button>
+                <button id="cam-btn" class="btn-action active-off" onclick="toggleCam()">📷</button>
+                <button class="btn-action" style="background: #ff4757;" onclick="location.reload()">❌</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let peer, localStream, myAvatarData = "";
+
+        function previewImage(input) {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                myAvatarData = e.target.result;
+                document.getElementById('preview').src = myAvatarData;
+            };
+            reader.readAsDataURL(input.files[0]);
+        }
+
+        async function startApp() {
+            const myId = document.getElementById('username').value.trim().toLowerCase();
+            if (!myId) return alert("Digite um nome!");
+
+            document.getElementById('login-screen').style.display = 'none';
+            document.getElementById('call-screen').style.display = 'block';
+            if(myAvatarData) document.getElementById('local-avatar-img').src = myAvatarData;
+
+            localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+            localStream.getVideoTracks()[0].enabled = false; 
+            document.getElementById('local-video').srcObject = localStream;
+            
+            setupAudioAnalyzer(localStream, 'local-audio-level');
+
+            peer = new Peer(myId);
+            peer.on('call', call => {
+                call.answer(localStream);
+                handleCall(call);
+            });
+        }
+
+        function makeCall() {
+            const remoteId = document.getElementById('peer-id-to-call').value.trim().toLowerCase();
+            const call = peer.call(remoteId, localStream);
+            handleCall(call);
+        }
+
+        function handleCall(call) {
+            call.on('stream', remoteStream => {
+                addRemoteVideo(call.peer, remoteStream);
+            });
+        }
+
+        function addRemoteVideo(peerId, stream) {
+            if (document.getElementById(`video-${peerId}`)) return;
+            const div = document.createElement('div');
+            div.className = 'video-item';
+            div.id = `video-${peerId}`;
+            div.innerHTML = `
+                <video id="vid-${peerId}" autoplay playsinline></video>
+                <div class="audio-bar"><div id="level-${peerId}" class="audio-level"></div></div>
+                <div class="video-label">${peerId} (Toque se mudo)</div>
+            `;
+            div.onclick = () => document.getElementById(`vid-${peerId}`).play();
+            document.getElementById('video-wrapper').appendChild(div);
+            
+            const vid = document.getElementById(`vid-${peerId}`);
+            vid.srcObject = stream;
+            setupAudioAnalyzer(stream, `level-${peerId}`);
+        }
+
+        // Analisador de Áudio para a barrinha mexer
+        function setupAudioAnalyzer(stream, elementId) {
+            const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            const analyser = audioContext.createAnalyser();
+            const source = audioContext.createMediaStreamSource(stream);
+            source.connect(analyser);
+            analyser.fftSize = 256;
+            const dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+            function update() {
+                analyser.getByteFrequencyData(dataArray);
+                let sum = dataArray.reduce((a, b) => a + b, 0);
+                let average = sum / dataArray.length;
+                let level = Math.min(average * 2, 100);
+                const el = document.getElementById(elementId);
+                if(el) el.style.width = level + "%";
+                requestAnimationFrame(update);
+            }
+            update();
+        }
+
+        function toggleMute() {
+            const track = localStream.getAudioTracks()[0];
+            track.enabled = !track.enabled;
+            document.getElementById('mute-btn').classList.toggle('active-off', !track.enabled);
+        }
+
+        function toggleCam() {
+            const track = localStream.getVideoTracks()[0];
+            track.enabled = !track.enabled;
+            document.getElementById('cam-btn').classList.toggle('active-off', !track.enabled);
+            document.getElementById('local-avatar-img').style.display = track.enabled ? 'none' : 'block';
+        }
+    </script>
+</body>
+</html>
